@@ -64,7 +64,7 @@ stage_build() {
   local src="$WORK/src"
   cd "$src"
   export BUILD_NAME=nosigill
-  local opts="production=yes debug_symbols=no separate_debug_symbols=no arch=x86_64 use_mingw=yes d3d12=no"
+  local opts="production=yes debug_symbols=yes separate_debug_symbols=no arch=x86_64 use_mingw=yes d3d12=no"
   local nproc
   nproc=$(nproc)
 
@@ -85,17 +85,20 @@ stage_build() {
   rm -rf "$out" && mkdir -p "$out"
   for b in bin/godot.windows.editor.x86_64.exe bin/godot.windows.template_release.x86_64.exe; do
     python3 ${REPO_DIR}/tools/scan_pe_isa.py "$b" \
-      | tee "$out/isa-scan-pe-$(basename "$b" .exe).txt"
+      | tee "$WORK/isa-scan-pe-$(basename "$b" .exe).txt"
   done
 
   log "verify the PE entry point is the normal CRT entry (the SSE4.2 shim is gone)"
-  objdump -x bin/godot.windows.editor.x86_64.exe | grep -i "entry point" | tee "$out/pe-entry.txt" || true
+  objdump -x bin/godot.windows.editor.x86_64.exe | grep -i "entry point" | tee "$WORK/pe-entry.txt" || true
 
-  log "stage binaries + reports"
-  cp bin/godot.windows.editor.x86_64.exe "$out/"
-  [ -f bin/godot.windows.editor.x86_64.console.exe ] \
-    && cp bin/godot.windows.editor.x86_64.console.exe "$out/" || true
-  cp bin/godot.windows.template_release.x86_64.exe "$out/"
+  log "stage stripped binaries + reports"
+  # debug_symbols=yes keeps the symbol table for review; the shipped exes
+  # are stripped copies (like the official releases)
+  objcopy --strip-all bin/godot.windows.editor.x86_64.exe "$out/godot.windows.editor.x86_64.exe"
+  [ -f bin/godot.windows.editor.x86_64.console.exe ] && \
+    objcopy --strip-all bin/godot.windows.editor.x86_64.console.exe "$out/godot.windows.editor.x86_64.console.exe" || true
+  objcopy --strip-all bin/godot.windows.template_release.x86_64.exe "$out/godot.windows.template_release.x86_64.exe"
+  cp "$WORK"/isa-scan-pe-*.txt "$WORK"/pe-entry.txt "$out/"
   cp ${REPO_DIR}/patches/0001-x86-64-sse2-floor.patch "$out/" || true
   ls -la "$out"
   df_h

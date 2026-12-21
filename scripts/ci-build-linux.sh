@@ -66,7 +66,7 @@ stage_build() {
   local src="$WORK/src"
   cd "$src"
   export BUILD_NAME=nosigill
-  local opts="production=yes debug_symbols=no separate_debug_symbols=no arch=x86_64"
+  local opts="production=yes debug_symbols=yes separate_debug_symbols=no arch=x86_64"
   local nproc
   nproc=$(nproc)
 
@@ -85,13 +85,15 @@ stage_build() {
   log "ISA scan against the SSE2 floor (gate: allowlisted runtime-dispatched kernels only)"
   local out="$WORK/out"
   rm -rf "$out" && mkdir -p "$out"
+  # reports go to $WORK/*.log FIRST: the failure artifact upload grabs
+  # .nosigill/*.log, so a red gate still delivers the attributed report
   for b in bin/godot.linuxbsd.editor.x86_64 bin/godot.linuxbsd.template_release.x86_64; do
     python3 ${REPO_DIR}/tools/check_isa.py "$b" \
       --allowlist ${REPO_DIR}/allowlist/allowlist-nosigill-x64.txt \
       --allow "TZCNT/LZCNT,XGETBV" \
-      --json "$out/isa-$(basename "$b").json" \
-      | tee "$out/check-isa-$(basename "$b").log" \
-      || die "ISA floor violations in $b (see report above)"
+      --json "$WORK/isa-$(basename "$b").json" \
+      | tee "$WORK/check-isa-$(basename "$b").log" \
+      || die "ISA floor violations in $b (see .nosigill/check-isa-$(basename "$b").log)"
   done
 
   log "smoke: editor headless --version + script + template --version"
@@ -115,6 +117,7 @@ EOF
   for b in bin/godot.linuxbsd.editor.x86_64 bin/godot.linuxbsd.template_release.x86_64; do
     objcopy --strip-all "$b" "$out/$(basename "$b")"
   done
+  cp "$WORK"/check-isa-*.log "$WORK"/isa-*.json "$out/"
   cp ${REPO_DIR}/patches/0001-x86-64-sse2-floor.patch "$out/" || true
   # glibc floor as actually built (must match the official 2.34)
   { echo "glibc floor:"; objdump -T "$out/godot.linuxbsd.editor.x86_64" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -3; } > "$out/glibc-floor.txt"

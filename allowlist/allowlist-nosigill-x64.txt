@@ -6,9 +6,35 @@
 # (tools/check_isa.py) moves findings for these symbols from violations to
 # notes. ICF-folded identical twins are covered by any listed name.
 #
-# Godot's thirdparty SIMD (libwebp, zstd, meshoptimizer) is compiled from
-# the same baseline as the rest of the binary — the SSE4.1+/AVX kernel
-# translation units compile EMPTY without the -msse4.2 autovectorization
-# flag (they are gated on __SSE4_1__/__AVX2__ etc.), so the first scan is
-# expected to come out near-zero. Entries land here only after a scan shows
-# a real runtime-gated symbol.
+# First verified scan (4.8-stable, run 2): the whole-binary autovectorized
+# SSE3/SSSE3/SSE4.x/POPCNT residue is GONE with the floor patch — only two
+# runtime-gated kernel families remain (BMI2 593 insns, AES-NI 31 + PCLMUL
+# 4 in one ~0x290-byte region), listed below.
+
+# zstd BMI2 fast-decompression kernels. The C variants carry
+# BMI2_TARGET_ATTRIBUTE (huf_decompress.c), the loop bodies are the
+# hand-written assembly huf_decompress_amd64.S (both the plain and the
+# underscore-aliased exports); the dispatcher calls them only when the
+# runtime CPUID check sets HUF_flags_bmi2 (ZSTD_cpuid). Without BMI2 the
+# plain-C decoder runs instead. Sources: thirdparty/zstd/decompress/
+# huf_decompress.c (dispatch at HUF_flags_bmi2), huf_decompress_amd64.S.
+HUF_decompress1X1_usingDTable_internal_bmi2
+HUF_decompress1X2_usingDTable_internal_bmi2
+HUF_decompress4X1_usingDTable_internal_bmi2
+HUF_decompress4X2_usingDTable_internal_bmi2
+HUF_decompress4X1_usingDTable_internal_fast_asm_loop
+HUF_decompress4X2_usingDTable_internal_fast_asm_loop
+_HUF_decompress4X1_usingDTable_internal_fast_asm_loop
+_HUF_decompress4X2_usingDTable_internal_fast_asm_loop
+
+# mbedtls AES-NI / PCLMULQDQ kernels: aesni.c is compiled with
+# `#pragma GCC target("pclmul,sse2,aes")` (per-function target attribute)
+# and every entry point is behind the runtime mbedtls_aesni_has_support()
+# CPUID check performed at cipher setup. Without AES-NI the portable
+# implementation is selected. Source: thirdparty/mbedtls/tf-psa-crypto/
+# drivers/builtin/src/aesni.c (+ has_support gate in aes.c / gcm.c).
+mbedtls_aesni_crypt_ecb
+mbedtls_aesni_setkey_enc
+mbedtls_aesni_inverse_key
+mbedtls_aesni_gcm_mult
+
