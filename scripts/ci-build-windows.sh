@@ -27,6 +27,9 @@ stage_deps() {
   apt-get update -qq >/dev/null
   apt-get install -y -qq --no-install-recommends \
     build-essential pkg-config python3-pip ca-certificates curl mingw-w64 >/dev/null
+  # godot requires the posix-threads mingw variant; ubuntu defaults to win32
+  update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+  update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
   x86_64-w64-mingw32-gcc --version | head -1
   # 24.04+ marks the system python externally-managed (PEP 668); older pips
   # don't know --break-system-packages — try the plain install first
