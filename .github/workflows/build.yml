@@ -48,7 +48,11 @@ jobs:
   build-windows:
     name: build (windows-x64 cross, SSE2 floor)
     runs-on: ubuntu-latest
-    container: ubuntu:22.04
+    # 24.04 for the cross toolchain: 22.04's mingw-w64 is GCC 10, below the
+    # GCC 11 minimum Godot enforces; 24.04 ships mingw GCC 13.2. The
+    # container's own glibc is irrelevant here — the output binaries link
+    # against the mingw runtime, not the host.
+    container: ubuntu:24.04
     steps:
       - uses: actions/checkout@v4
       - name: Cross-build godot for windows-x64 (MinGW, SSE2 floor)

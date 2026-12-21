@@ -28,7 +28,7 @@ stage_deps() {
   apt-get install -y -qq --no-install-recommends \
     build-essential pkg-config python3-pip ca-certificates curl mingw-w64 >/dev/null
   x86_64-w64-mingw32-gcc --version | head -1
-  pip3 install --quiet scons capstone pefile
+  pip3 install --quiet scons capstone pefile zstandard
   command -v scons >/dev/null || die "scons not found"
   df_h
 }
