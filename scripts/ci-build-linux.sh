@@ -29,7 +29,10 @@ stage_deps() {
     libasound2-dev libpulse-dev libudev-dev libfontconfig1-dev >/dev/null
   command -v g++ >/dev/null || die "g++ not found"
   g++ --version | head -1
-  pip3 install --quiet scons capstone pyelftools zstandard
+  # 24.04+ marks the system python externally-managed (PEP 668); older pips
+  # don't know --break-system-packages — try the plain install first
+  pip3 install --quiet scons capstone pyelftools zstandard 2>/dev/null \
+    || pip3 install --quiet --break-system-packages scons capstone pyelftools zstandard
   command -v scons >/dev/null || die "scons not found"
   scons --version 2>/dev/null | head -2
   df_h

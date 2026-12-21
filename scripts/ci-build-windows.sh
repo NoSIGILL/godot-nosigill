@@ -28,7 +28,10 @@ stage_deps() {
   apt-get install -y -qq --no-install-recommends \
     build-essential pkg-config python3-pip ca-certificates curl mingw-w64 >/dev/null
   x86_64-w64-mingw32-gcc --version | head -1
-  pip3 install --quiet scons capstone pefile zstandard
+  # 24.04+ marks the system python externally-managed (PEP 668); older pips
+  # don't know --break-system-packages — try the plain install first
+  pip3 install --quiet scons capstone pefile zstandard 2>/dev/null \
+    || pip3 install --quiet --break-system-packages scons capstone pefile zstandard
   command -v scons >/dev/null || die "scons not found"
   df_h
 }
