@@ -1,0 +1,14 @@
+# NoSIGILL x64 allowlist overlay — Godot edition.
+#
+# Symbols listed here are allowed to contain post-SSE2 instructions: each
+# entry must be a runtime-CPUID-gated SIMD kernel (its dispatcher selects a
+# baseline path on old CPUs), verified against the sources. The scanner
+# (tools/check_isa.py) moves findings for these symbols from violations to
+# notes. ICF-folded identical twins are covered by any listed name.
+#
+# Godot's thirdparty SIMD (libwebp, zstd, meshoptimizer) is compiled from
+# the same baseline as the rest of the binary — the SSE4.1+/AVX kernel
+# translation units compile EMPTY without the -msse4.2 autovectorization
+# flag (they are gated on __SSE4_1__/__AVX2__ etc.), so the first scan is
+# expected to come out near-zero. Entries land here only after a scan shows
+# a real runtime-gated symbol.

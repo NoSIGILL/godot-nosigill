@@ -1,0 +1,144 @@
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      godot_ref:
+        description: "godotengine/godot tag to build (tarball pin, e.g. 4.8-stable)"
+        required: true
+        default: "4.8-stable"
+      release_tag:
+        description: "release tag to publish (e.g. godot-4.8-stable-nosigill.1); empty = build+verify only"
+        required: false
+        default: ""
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GODOT_REF: ${{ inputs.godot_ref || '4.8-stable' }}
+  RELEASE_TAG: ${{ inputs.release_tag || '' }}
+
+jobs:
+  build-linux:
+    name: build (linux-x64, SSE2 floor)
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04  # same glibc floor as the official 4.8 linux builds (2.34, measured)
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build godot for linux-x64 (SSE2 floor)
+        env:
+          REPO_DIR: ${{ github.workspace }}
+        run: bash scripts/ci-build-linux.sh
+      - name: Upload linux build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-linux
+          path: .nosigill/*.log
+          if-no-files-found: ignore
+      - name: Stage linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: godot-nosigill-linux
+          path: .nosigill/out/
+          if-no-files-found: error
+
+  build-windows:
+    name: build (windows-x64 cross, SSE2 floor)
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cross-build godot for windows-x64 (MinGW, SSE2 floor)
+        env:
+          REPO_DIR: ${{ github.workspace }}
+        run: bash scripts/ci-build-windows.sh
+      - name: Upload windows build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-windows
+          path: .nosigill/*.log
+          if-no-files-found: ignore
+      - name: Stage windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: godot-nosigill-windows
+          path: .nosigill/out/
+          if-no-files-found: error
+
+  verify-windows:
+    name: verify-windows (native smoke on windows runner)
+    needs: build-windows
+    runs-on: windows-latest
+    steps:
+      - name: Download windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: godot-nosigill-windows
+          path: artifact
+      - name: Smoke (headless editor + script + template)
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD "artifact\godot.windows.editor.x86_64.exe"
+          $con = Join-Path $PWD "artifact\godot.windows.editor.x86_64.console.exe"
+          $tpl = Join-Path $PWD "artifact\godot.windows.template_release.x86_64.exe"
+          if (-not (Test-Path $exe)) { throw "editor exe missing" }
+
+          # console wrapper: GUI-subsystem exe stdout is unreliable, the
+          # wrapper variant attaches properly to the CI console
+          if (Test-Path $con) {
+            & $con --headless --version
+            if ($LASTEXITCODE -ne 0) { throw "console editor --version failed ($LASTEXITCODE)" }
+          } else {
+            & $exe --headless --version
+            if ($LASTEXITCODE -ne 0) { throw "editor --version failed ($LASTEXITCODE)" }
+          }
+
+          # GDScript written with explicit `t tabs — the YAML block scalar
+          # would leak uniform leading spaces into every line, and GDScript
+          # indentation must start at column 0
+          $gd = "extends SceneTree`nfunc _init():`n`tvar v = 0`n`tfor i in range(1000):`n`t`tv += i`n`tvar expect = 1000 * 999 / 2`n`tprint(`"NoSIGILL godot windows smoke: `", v, `" expect `", expect)`n`tquit(0 if v == expect else 1)"
+          Set-Content -Path smoke.gd -Value $gd
+          & $exe --headless --script smoke.gd
+          if ($LASTEXITCODE -ne 0) { throw "smoke script failed ($LASTEXITCODE)" }
+
+          & $exe --headless --quit
+          if ($LASTEXITCODE -ne 0) { throw "editor --headless --quit failed ($LASTEXITCODE)" }
+
+          & $tpl --headless --version
+          if ($LASTEXITCODE -ne 0) { throw "template --version failed ($LASTEXITCODE)" }
+
+  verify:
+    name: verify (smoke, package, release)
+    needs: [build-linux, verify-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # publish the release + assets with the default token
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: godot-nosigill-linux
+          path: artifact-linux
+      - name: Download windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: godot-nosigill-windows
+          path: artifact-windows
+      - name: Verify, package, publish
+        env:
+          REPO_DIR: ${{ github.workspace }}
+          LINUX_DIR: ${{ github.workspace }}/artifact-linux
+          WIN_DIR: ${{ github.workspace }}/artifact-windows
+          GODOT_RELEASE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/ci-verify.sh
+      - name: Stage packaged release
+        uses: actions/upload-artifact@v4
+        with:
+          name: godot-nosigill-release
+          path: .nosigill/release/
+          if-no-files-found: error

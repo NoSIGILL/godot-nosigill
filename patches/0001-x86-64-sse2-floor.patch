@@ -1,0 +1,86 @@
+diff -ruN a/SConstruct b/SConstruct
+--- a/SConstruct	2026-12-10 10:22:37.000000000 +0000
++++ b/SConstruct	2026-12-21 15:52:26.421811692 +0000
+@@ -797,15 +797,14 @@
+ 
+ # Set x86 CPU instruction sets to use by the compiler's autovectorization.
+ if env["arch"] == "x86_64":
+-    # On 64-bit x86, enable SSE 4.2 and prior instruction sets (SSE3/SSSE3/SSE4/SSE4.1) to improve performance.
+-    # This is supported on most CPUs released after 2009-2011 (Intel Nehalem, AMD Bulldozer).
+-    # AVX and AVX2 aren't enabled because they aren't available on more recent low-end Intel CPUs.
+-    if env.msvc and not methods.using_clang(env):
+-        # https://stackoverflow.com/questions/64053597/how-do-i-enable-sse4-1-and-sse3-but-not-avx-in-msvc/69328426
+-        env.Append(CCFLAGS=["/d2archSSE42"])
+-    else:
+-        # `-msse2` is implied when compiling for x86_64.
+-        env.Append(CCFLAGS=["-msse4.2", "-mpopcnt"])
++    # NoSIGILL: keep the compiler's autovectorization at the plain x86-64
++    # baseline (SSE2) instead of raising it to SSE4.2+POPCNT. This matches
++    # the ISA floor of the x86_32 builds Godot still ships and lets the
++    # binary run on pre-2009 x86_64 CPUs (e.g. Intel Core 2, AMD K8).
++    # Runtime-checked SIMD kernels (libwebp, zstd, meshoptimizer, Jolt
++    # fallbacks) degrade to SSE2 paths automatically, since they are gated
++    # on the compiler's SSE4.1+/AVX feature macros rather than hand flags.
++    pass
+ elif env["arch"] == "x86_32":
+     # Be more conservative with instruction sets on 32-bit x86 to improve compatibility.
+     # SSE and SSE2 are present on all CPUs that support 64-bit, even if running a 32-bit OS.
+diff -ruN a/platform/linuxbsd/godot_linuxbsd.cpp b/platform/linuxbsd/godot_linuxbsd.cpp
+--- a/platform/linuxbsd/godot_linuxbsd.cpp	2026-12-10 10:22:37.000000000 +0000
++++ b/platform/linuxbsd/godot_linuxbsd.cpp	2026-12-21 15:52:33.571840933 +0000
+@@ -68,26 +68,9 @@
+ #endif
+ 
+ int main(int argc, char *argv[]) {
+-#if defined(__x86_64) || defined(__x86_64__)
+-	int cpuinfo[4];
+-	__cpuid(cpuinfo, 0x01);
+-
+-	if (!(cpuinfo[2] & (1 << 20))) {
+-		printf("A CPU with SSE4.2 instruction set support is required.\n");
+-
+-		int ret = system("zenity --warning --title \"Godot Engine\" --text \"A CPU with SSE4.2 instruction set support is required.\" 2> /dev/null");
+-		if (ret != 0) {
+-			ret = system("kdialog --title \"Godot Engine\" --sorry \"A CPU with SSE4.2 instruction set support is required.\" 2> /dev/null");
+-		}
+-		if (ret != 0) {
+-			ret = system("Xdialog --title \"Godot Engine\" --msgbox \"A CPU with SSE4.2 instruction set support is required.\" 0 0 2> /dev/null");
+-		}
+-		if (ret != 0) {
+-			ret = system("xmessage -center -title \"Godot Engine\" \"A CPU with SSE4.2 instruction set support is required.\" 2> /dev/null");
+-		}
+-		abort();
+-	}
+-#endif
++// NoSIGILL: the SSE4.2 CPUID gate is removed — this build keeps the whole
++// binary at the plain x86-64 baseline (SSE2), matching the x86_32 builds,
++// so the requirement it enforced no longer holds.
+ 
+ #if defined(ASAN_ENABLED)
+ 	// Note: Set stack size to be at least 30 MB (vs 8 MB default) to avoid overflow, address sanitizer can increase stack usage up to 3 times.
+diff -ruN a/platform/windows/SCsub b/platform/windows/SCsub
+--- a/platform/windows/SCsub	2026-12-10 10:22:37.000000000 +0000
++++ b/platform/windows/SCsub	2026-12-21 15:52:40.222868224 +0000
+@@ -48,17 +48,11 @@
+ 
+ env_wrap = env.Clone()
+ 
+-if env["arch"] == "x86_64" and env["library_type"] == "executable":
+-    env_cpp_check = env.Clone()
+-    env_cpp_check.add_source_files(sources, ["cpu_feature_validation.c"])
+-    if env.msvc:
+-        if "/d2archSSE42" in env_cpp_check["CCFLAGS"]:
+-            env_cpp_check["CCFLAGS"].remove("/d2archSSE42")
+-        env.Append(LINKFLAGS=["/ENTRY:ShimMainCRTStartup"])
+-    else:
+-        if "-msse4.2" in env_cpp_check["CCFLAGS"]:
+-            env_cpp_check["CCFLAGS"].remove("-msse4.2")
+-        env.Append(LINKFLAGS=["-Wl,--entry=ShimMainCRTStartup"])
++# NoSIGILL: the SSE4.2 entry-point shim (cpu_feature_validation.c +
++# ShimMainCRTStartup) is dropped — this build keeps the whole binary at the
++# plain x86-64 baseline (SSE2), matching the x86_32 builds, so the
++# requirement it enforced no longer holds. The normal CRT entry point is
++# used.
+ 
+ 
+ def arrange_program_clean(prog):
