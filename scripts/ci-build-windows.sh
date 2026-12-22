@@ -64,40 +64,56 @@ stage_source() {
 }
 
 stage_angle() {
-  # ANGLE (OpenGL ES → D3D11): the user's 4.8 log shows a native-WGL editor
+  # ANGLE (OpenGL ES -> D3D11): the user's 4.8 log shows a native-WGL editor
   # with an empty 3D viewport / invisible gizmos on ATI RS (HD 4xxx, Catalyst
   # GL 3.3). Upstream force_angle_on_devices includes "Radeon HD 4" for
   # exactly this reason — but ANGLE only compiles in when the
-  # godot-angle-static prebuilts are present; our CI never installed them,
-  # so detect.py silently compiled ANGLE out and the editor fell back to
+  # godot-angle-static libs are present; our CI never installed them, so
+  # detect.py silently compiled ANGLE out and the editor fell back to
   # native Catalyst GL.
   #
   # The official prebuilts (chromium/8118.1) are built with -msse4.2
-  # (godot-angle-static SConstruct:187) — a local objdump audit shows
-  # SSE3/SSSE3/SSE4.1/SSE4.2 across 30+ objects of libANGLE and the whole
-  # libGLES entry-point layer: linking them would SIGILL the editor on
-  # pre-Nehalem CPUs. So build ANGLE from source at our floor: the only
-  # arch-specific flag there is the same -msse4.2, flipped to plain SSE2
-  # (the implied x86-64 baseline, same as the rest of this build).
+  # (godot-angle-static SConstruct): an objdump audit shows SSE3/SSSE3/
+  # SSE4.1/SSE4.2 across 30+ objects of libANGLE and the whole libGLES
+  # entry-point layer — linking them would SIGILL the editor on the
+  # pre-Nehalem CPUs this build targets. So build ANGLE from source at our
+  # floor: the only arch-specific flag there is that same -msse4.2, flipped
+  # to plain SSE2 (the implied x86-64 baseline, same as the rest of this
+  # build).
+  #
+  # Layout notes (learned the hard way, run 12):
+  #  - angle/ is a git submodule pinned to the chromium/8118 branch — a
+  #    plain --depth 1 clone leaves it empty; recurse.
+  #  - update_angle.sh generates angle_commit.h / ANGLEShaderProgramVersion.h
+  #    and applies godot-patches/*.diff inside angle/.
+  #  - godot-tools/targets.py takes optimize= (speed default), not target=.
   log "build ANGLE from source at the SSE2 floor (godot-angle-static)"
   local gas="$WORK/godot-angle-static"
   if [ ! -d "$gas/.git" ]; then
-    git clone -q --depth 1 https://github.com/godotengine/godot-angle-static.git "$gas" || die "clone godot-angle-static failed"
+    git clone -q --depth 1 --recurse-submodules \
+      https://github.com/godotengine/godot-angle-static.git "$gas" \
+      || die "clone godot-angle-static (with submodules) failed"
   fi
-  (cd "$gas" && git checkout -q . && git log --oneline -1) || die "angle source checkout failed"
+  (cd "$gas" \
+    && git checkout -q . \
+    && git submodule update --checkout --force \
+    && git log --oneline -1) || die "angle source checkout failed"
   # the one arch-specific flag in the whole build: -msse4.2 -> plain SSE2
   sed -i 's/env.Append(CCFLAGS=\["-msse4.2"\])/env.Append(CCFLAGS=["-msse2"])/' "$gas/SConstruct"
-  grep -n '"-msse2"' "$gas/SConstruct" | head -2
+  grep -n '\["-msse2"\]' "$gas/SConstruct" | head -2
+  # generated headers + godot-patches, from the packaging repo's own script
+  (cd "$gas" && bash update_angle.sh) > "$WORK/build-angle-prep.log" 2>&1 \
+    || { tail -40 "$WORK/build-angle-prep.log" >&2; die "ANGLE prep (update_angle.sh) failed"; }
   rm -rf "$gas/bin" && mkdir -p "$gas/bin"
   # tools resolve from PATH: godot-tools/windows.py builds "x86_64" +
   # "-w64-mingw32-g++" when mingw_prefix is empty
-  (cd "$gas" && scons platform=windows arch=x86_64 target=release use_mingw=yes -j"$(nproc)" \
+  (cd "$gas" && scons platform=windows arch=x86_64 optimize=speed use_mingw=yes -j"$(nproc)" \
       > "$WORK/build-angle.log" 2>&1) \
-    || { tail -n 60 "$WORK/build-angle.log" >&2; die "ANGLE build failed"; }
+    || { tail -60 "$WORK/build-angle.log" >&2; die "ANGLE build failed"; }
   ls -la "$gas/bin/"
   # the .a naming Godot's detect.py expects: bin/build_deps/angle contains
-  # libANGLE.windows.x86_64.a etc. (angle_libs base dir, no -gcc suffix so
-  # the first probe hits)
+  # libANGLE.windows.x86_64.a etc. (angle_libs base dir; the -x86_64-gcc
+  # probe misses, the plain angle/ dir hits => ANGLE_ENABLED)
   local deps="$WORK/src/bin/build_deps"
   rm -rf "$deps/angle" && mkdir -p "$deps/angle"
   cp "$gas"/bin/lib*.windows.x86_64.a "$deps/angle/"
