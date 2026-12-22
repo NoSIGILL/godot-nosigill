@@ -259,6 +259,15 @@ def make_jobs(chunk_target=6 << 20):
             target = sec["addr"] + lo + chunk_target
             j = bisect.bisect_left(starts, target)
             hi = starts[j] - sec["addr"] if j < len(starts) else n
+            if hi > n:
+                # the symbol table reaches past this section (the next hit
+                # lives in a later section): clamp to the data. Without
+                # this, tiny sections (.init/.plt/.fini, 27-96 bytes) get
+                # multi-MB chunks, every window slice comes back empty,
+                # pos never advances and the chunk spins forever — run 7
+                # hung for 2h44m exactly like this, on all 4 workers at
+                # once (.init/.plt/.plt.sec/.fini each held one hostage).
+                hi = n
             if hi <= lo or hi - lo < 1 << 16:  # tiny tail: fold in
                 hi = n
             jobs.append((idx, lo, hi))
