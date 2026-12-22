@@ -1,0 +1,17 @@
+--- a/SConstruct
++++ b/SConstruct
+@@ -873,7 +873,13 @@
+         elif env.dev_build:
+             env.AppendUnique(CCFLAGS=["-g3"])
+         else:
+-            env.AppendUnique(CCFLAGS=["-g2"])
++            # NoSIGILL: skip full DWARF in production. The build keeps
++            # debug_symbols=yes purely to avoid the `-s` link strip — the
++            # ISA scan needs the .symtab function names, which exist in
++            # every non-stripped link regardless of -g. Emitting -g2 DWARF
++            # with GCC 11 turns a ~52-minute build into a 6-hour hang and
++            # a multi-GB binary for no benefit here.
++            pass
+         if env["debug_paths_relative"]:
+             # Remap absolute paths to relative paths for debug symbols.
+             project_path = Dir("#").abspath

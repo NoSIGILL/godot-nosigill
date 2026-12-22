@@ -92,8 +92,8 @@ package() {
   cp "$LINUX_DIR"/check-isa-*.log "$LINUX_DIR"/isa-*.json "$out/" 2>/dev/null || true
   cp "$LINUX_DIR"/glibc-floor.txt "$out/" 2>/dev/null || true
   cp "$WIN_DIR"/isa-scan-pe-*.txt "$WIN_DIR"/pe-entry.txt "$out/" 2>/dev/null || true
-  cp "$LINUX_DIR"/0001-x86-64-sse2-floor.patch "$out/" 2>/dev/null \
-    || cp "$WIN_DIR"/0001-x86-64-sse2-floor.patch "$out/" 2>/dev/null || true
+  cp "$LINUX_DIR"/*.patch "$out/" 2>/dev/null \
+    || cp "$WIN_DIR"/*.patch "$out/" 2>/dev/null || true
   ( cd "$out" && for f in *; do
       case "$f" in *.sha256) continue;; esac
       [ -f "$f" ] && sha256sum "$f" > "$f.sha256"
@@ -107,15 +107,31 @@ publish_release() {
   local out="$WORK/release"
   local notes="$WORK/tpz"  # reuse as temp dir
   cat > "$WORK/notes.md" <<EOF
-Godot $GODOT_REF rebuilt at the plain x86-64 (SSE2) ISA floor — runs on
-pre-2009 x86_64 CPUs (Core 2, K8) where official builds SIGILL-quit with
-"A CPU with SSE4.2 instruction set support is required".
+Godot Engine $GODOT_REF с уровнем инструкций x86-64 (SSE2) — работает на CPU без SSE4.2 (официальные сборки с 4.5 требуют SSE4.2 и закрываются при старте). Включает фикс запуска Compatibility-рендерера (OpenGL 3.3) на старых драйверах ATI/AMD (Radeon HD 3000/4000).
 
-- editor + release export template, linux-x64 (glibc $(grep -oE 'GLIBC_[0-9.]+' "$LINUX_DIR/glibc-floor.txt" 2>/dev/null | sort -Vu | tail -1 || echo 2.34)) and windows-x64 (MinGW cross)
-- the built-in SSE4.2 checks are removed (linux CPUID gate + windows entry-point shim); see the attached patch
-- export templates: install via .tpz (Editor → Manage Export Templates → Install from file); version string 4.8.stable.nosigill
-- verification: full-binary ISA scan (see check-isa/isa-scan reports), headless smoke on both platforms
-- renderer for old GPUs: Compatibility (OpenGL 3.3-class, the default for such hardware; ANGLE-class translation is not bundled in this build)
+## Требования
+- CPU: любой x86-64 (Core 2, K8, Pentium D)
+- GPU: OpenGL 3.3 для Compatibility-рендерера; без Vulkan/D3D12 редактор переключается на него автоматически
+- Linux x64: glibc ≥ $(grep -oE 'GLIBC_[0-9.]+' "$LINUX_DIR/glibc-floor.txt" 2>/dev/null | sort -Vu | tail -1 | sed 's/GLIBC_//' || echo 2.34)
+
+## Файлы
+- linux-x64: редактор + релизный шаблон
+- windows-x64: редактор (+console.exe) + релизный шаблон
+- export-templates.tpz — установка: Editor → Manage Export Templates → Install from file (версия 4.8.stable.nosigill)
+- sha256 и отчёты проверки — рядом
+
+## Патчи (3 шт., приложены)
+1. уровень инструкций x86-64 (SSE2) вместо SSE4.2, встроенные проверки SSE4.2 удалены
+2. размеры массивов шейдера сцены как знаковые константы — фикс Catalyst HD 3000/4000
+3. служебный сборочный
+
+## Проверка
+- полный скан инструкций бинарей: ничего новее SSE2 вне рантайм-переключаемых ядер (zstd, mbedtls)
+- запуск редактора и шаблона на Linux и Windows (--headless, GDScript-тест)
+
+---
+
+Часть проекта [NoSIGILL](https://github.com/NoSIGILL) — борьбы с искусственным устареванием процессоров и других комплектующих ПК.
 EOF
   python3 - "$out" <<'PYEOF'
 import glob, json, os, sys

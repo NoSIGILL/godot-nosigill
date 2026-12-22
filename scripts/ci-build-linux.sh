@@ -118,7 +118,7 @@ EOF
     objcopy --strip-all "$b" "$out/$(basename "$b")"
   done
   cp "$WORK"/check-isa-*.log "$WORK"/isa-*.json "$out/"
-  cp ${REPO_DIR}/patches/0001-x86-64-sse2-floor.patch "$out/" || true
+  cp ${REPO_DIR}/patches/*.patch "$out/" || true
   # glibc floor as actually built (must match the official 2.34)
   { echo "glibc floor:"; objdump -T "$out/godot.linuxbsd.editor.x86_64" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -3; } > "$out/glibc-floor.txt"
   cat "$out/glibc-floor.txt"

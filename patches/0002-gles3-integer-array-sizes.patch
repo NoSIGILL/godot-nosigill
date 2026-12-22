@@ -1,0 +1,47 @@
+--- a/drivers/gles3/rasterizer_scene_gles3.cpp
++++ b/drivers/gles3/rasterizer_scene_gles3.cpp
+@@ -4752,7 +4752,14 @@
+ 		global_defines += "#define GLOBAL_SHADER_UNIFORM_TEXTURE_WIDTH_SHIFT " + itos(GLES3::GlobalShaderUniforms::TEXTURE_WIDTH_SHIFT) + "\n";
+ 		global_defines += "\n#define MAX_LIGHT_DATA_STRUCTS " + itos(config->max_renderable_lights) + "\n";
+ 		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
+-		global_defines += "\n#define MAX_FORWARD_LIGHTS " + itos(config->max_lights_per_object) + "u\n";
++		// NoSIGILL: no `u` suffix — the define sizes uint arrays in
++		// scene.glsl, and GLSL array sizes must be (signed) integer
++		// constant expressions. Modern drivers accept an unsigned size,
++		// but e.g. the Catalyst driver of the Radeon HD 3000/4000 era
++		// rejects it with "error(#185) Array size must be a constant
++		// integer expression" and then crashes the process in its own
++		// error handling. Loop counters cast instead (scene.glsl).
++		global_defines += "\n#define MAX_FORWARD_LIGHTS " + itos(config->max_lights_per_object) + "\n";
+ 		global_defines += "\n#define MAX_ROUGHNESS_LOD " + itos(sky_globals.roughness_layers - 1) + ".0\n";
+ 		global_defines += "\n#define MAX_DECALS " + itos(config->max_decals) + "\n";
+ 
+--- a/drivers/gles3/shaders/scene.glsl
++++ b/drivers/gles3/shaders/scene.glsl
+@@ -2845,7 +2845,7 @@
+ #endif // !DISABLE_LIGHT_DIRECTIONAL
+ 
+ #ifndef DISABLE_LIGHT_OMNI
+-	for (uint i = 0u; i < MAX_FORWARD_LIGHTS; i++) {
++	for (uint i = 0u; i < uint(MAX_FORWARD_LIGHTS); i++) {
+ 		if (i >= omni_light_count) {
+ 			break;
+ 		}
+@@ -2869,7 +2869,7 @@
+ #endif // !DISABLE_LIGHT_OMNI
+ 
+ #ifndef DISABLE_LIGHT_SPOT
+-	for (uint i = 0u; i < MAX_FORWARD_LIGHTS; i++) {
++	for (uint i = 0u; i < uint(MAX_FORWARD_LIGHTS); i++) {
+ 		if (i >= spot_light_count) {
+ 			break;
+ 		}
+@@ -2893,7 +2893,7 @@
+ #endif // !DISABLE_LIGHT_SPOT
+ 
+ #ifndef DISABLE_LIGHT_AREA
+-	for (uint i = 0u; i < MAX_FORWARD_LIGHTS; i++) {
++	for (uint i = 0u; i < uint(MAX_FORWARD_LIGHTS); i++) {
+ 		if (i >= area_light_count) {
+ 			break;
+ 		}

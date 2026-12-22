@@ -102,7 +102,7 @@ stage_build() {
     objcopy --strip-all bin/godot.windows.editor.x86_64.console.exe "$out/godot.windows.editor.x86_64.console.exe" || true
   objcopy --strip-all bin/godot.windows.template_release.x86_64.exe "$out/godot.windows.template_release.x86_64.exe"
   cp "$WORK"/isa-scan-pe-*.txt "$WORK"/pe-entry.txt "$out/"
-  cp ${REPO_DIR}/patches/0001-x86-64-sse2-floor.patch "$out/" || true
+  cp ${REPO_DIR}/patches/*.patch "$out/" || true
   ls -la "$out"
   df_h
 }
