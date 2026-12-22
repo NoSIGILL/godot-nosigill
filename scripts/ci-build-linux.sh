@@ -86,14 +86,16 @@ stage_build() {
   local out="$WORK/out"
   rm -rf "$out" && mkdir -p "$out"
   # reports go to $WORK/*.log FIRST: the failure artifact upload grabs
-  # .nosigill/*.log, so a red gate still delivers the attributed report
+  # .nosigill/*.log, so a red gate still delivers the attributed report.
+  # timeout: a healthy scan is minutes on 4 runners; a hang must fail
+  # fast (run 7 burned its whole 200-min budget silently).
   for b in bin/godot.linuxbsd.editor.x86_64 bin/godot.linuxbsd.template_release.x86_64; do
-    python3 ${REPO_DIR}/tools/check_isa.py "$b" \
+    timeout 60m python3 -u ${REPO_DIR}/tools/check_isa.py "$b" \
       --allowlist ${REPO_DIR}/allowlist/allowlist-nosigill-x64.txt \
       --allow "TZCNT/LZCNT,XGETBV" \
       --json "$WORK/isa-$(basename "$b").json" \
-      | tee "$WORK/check-isa-$(basename "$b").log" \
-      || die "ISA floor violations in $b (see .nosigill/check-isa-$(basename "$b").log)"
+      2>&1 | tee "$WORK/check-isa-$(basename "$b").log" \
+      || die "ISA floor violations or scan timeout in $b (see .nosigill/check-isa-$(basename "$b").log)"
   done
 
   log "smoke: editor headless --version + script + template --version"

@@ -39,6 +39,15 @@ jobs:
           name: build-logs-linux
           path: .nosigill/*.log
           if-no-files-found: ignore
+      - name: Upload unstripped binaries on failure
+        # scan timeout/hang debugging: the real 159 MB editor + template
+        # for local profiling of the ISA scanner
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unstripped-linux-binaries
+          path: .nosigill/src/bin/
+          if-no-files-found: ignore
       - name: Stage linux artifact
         uses: actions/upload-artifact@v4
         with:

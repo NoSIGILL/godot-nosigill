@@ -155,12 +155,16 @@ BATCH = 1 << 20  # inner decode window within a chunk (slicing bound)
 
 def _scan_chunk(job):
     """Scan one [lo, hi) byte range of SECTIONS[job[0]] and return counts."""
-    idx, lo, hi = job
+    idx, lo, hi, jn, njobs = job
     sec = SECTIONS[idx]
     data, sec_addr = sec["data"], sec["addr"]
     starts_all = sec["starts"]
 
-    # symbols strictly inside the chunk, for straddle resync + attribution
+    # symbols strictly inside the chunk, for straddle resync + attribution.
+    # Walked with a lockstep pointer: both the instruction stream and this
+    # list are sorted by address, so each entry is visited once per chunk
+    # instead of bisecting the whole list per instruction (run 7 hung for
+    # 2h44m in a bisect-per-instruction path on the 159 MB editor).
     a0 = sec_addr + lo
     a1 = sec_addr + hi
     i = bisect.bisect_right(starts_all, a0)
@@ -168,7 +172,8 @@ def _scan_chunk(job):
     while i < len(starts_all) and starts_all[i] < a1:
         inner.append(starts_all[i])
         i += 1
-    inner_starts = inner
+    k = 0
+    next_sym = inner[0] if inner else (1 << 62)
 
     syms = sec["syms"]
     sym_starts = starts_all
@@ -186,11 +191,13 @@ def _scan_chunk(job):
     notes = defaultdict(lambda: defaultdict(int))
     total = 0
 
+    # memoryview: window[w:] on resyncs is O(1), never a 1 MB memcpy
+    mview = memoryview(data)
     pos = lo
     while pos < hi:
         base = pos
         top = min(hi, base + BATCH)
-        window = data[base:top]
+        window = mview[base:top]
         w = 0
         while w < len(window):
             if len(window) - w < 16 and top < hi:
@@ -199,11 +206,13 @@ def _scan_chunk(job):
             for addr, size, mnem, opstr in md.disasm_lite(
                     window[w:], sec_addr + base + w):
                 end = addr + size
-                j = bisect.bisect_right(inner_starts, addr)
-                if j < len(inner_starts) and inner_starts[j] < end:
+                while next_sym <= addr:
+                    k += 1
+                    next_sym = inner[k] if k < len(inner) else (1 << 62)
+                if next_sym < end:
                     # an instruction straddling a symbol start is mis-decoded
                     # data: resync decoding at the symbol
-                    stop = inner_starts[j] - sec_addr - base
+                    stop = next_sym - sec_addr - base
                     break
                 stop = end - sec_addr - base
                 total += 1
@@ -229,6 +238,9 @@ def _scan_chunk(job):
             else:
                 w += 1
         pos = base + w
+    sys.stderr.write(f"[isa] chunk {jn}/{njobs} of {sec_addr:#x}: "
+                     f"{total} insns, {sum(sum(b.values()) for b in hits.values())} hits\n")
+    sys.stderr.flush()
     # plain dicts: defaultdict's lambda factory is not picklable
     return (total,
             {feat: dict(bysym) for feat, bysym in hits.items()},
@@ -251,7 +263,7 @@ def make_jobs(chunk_target=6 << 20):
                 hi = n
             jobs.append((idx, lo, hi))
             lo = hi
-    return jobs
+    return [(idx, lo, hi, jn, len(jobs)) for jn, (idx, lo, hi) in enumerate(jobs)]
 
 
 def scan(binary, allow, allowlist, max_shown, jobs_n):
@@ -260,13 +272,18 @@ def scan(binary, allow, allowlist, max_shown, jobs_n):
         if elf.header["e_machine"] != "EM_X86_64":
             sys.stderr.write("not an x86-64 ELF\n")
             return None, 2
+        # once, not per section: a 159 MB editor carries ~800k symbols and
+        # pyelftools parses them at ~25 us each — per-section reloads alone
+        # cost minutes
+        syms, starts = load_symbols(elf)
+        sys.stderr.write(f"[isa] {binary}: {len(syms)} symbols loaded\n")
+        sys.stderr.flush()
         for section in elf.iter_sections():
             if not (section["sh_flags"] & 0x4) or not (section["sh_flags"] & 0x2):
                 continue  # need SHF_EXECINSTR + SHF_ALLOC
             data = section.data()
             if not data:
                 continue
-            syms, starts = load_symbols(elf)
             SECTIONS.append({
                 "data": data,
                 "addr": section["sh_addr"],
