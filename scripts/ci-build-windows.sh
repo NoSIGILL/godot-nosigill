@@ -90,13 +90,18 @@ stage_angle() {
   log "build ANGLE from source at the SSE2 floor (godot-angle-static)"
   local gas="$WORK/godot-angle-static"
   if [ ! -d "$gas/.git" ]; then
-    git clone -q --depth 1 --recurse-submodules \
-      https://github.com/godotengine/godot-angle-static.git "$gas" \
-      || die "clone godot-angle-static (with submodules) failed"
+    git clone -q https://github.com/godotengine/godot-angle-static.git "$gas" \
+      || die "clone godot-angle-static failed"
   fi
+  # angle/ is a submodule; plain `submodule update --init` is NOT recursive,
+  # which is exactly what we want — ANGLE's own nested submodules include
+  # Google-internal test suites (third_party/gles1_conform etc. on
+  # chrome-internal.googlesource.com, no anonymous access) that nothing we
+  # compile needs (file_list is src/** only). Validated locally: the three
+  # top-level submodules init anonymously from github googlesource mirrors.
   (cd "$gas" \
     && git checkout -q . \
-    && git submodule update --checkout --force \
+    && git submodule update --init --checkout -- angle third_party/zlib third_party/astc-encoder/src \
     && git log --oneline -1) || die "angle source checkout failed"
   # the one arch-specific flag in the whole build: -msse4.2 -> plain SSE2
   sed -i 's/env.Append(CCFLAGS=\["-msse4.2"\])/env.Append(CCFLAGS=["-msse2"])/' "$gas/SConstruct"
