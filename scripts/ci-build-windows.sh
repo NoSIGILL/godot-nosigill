@@ -63,15 +63,57 @@ stage_source() {
   df_h
 }
 
+stage_angle() {
+  # ANGLE (OpenGL ES → D3D11): the user's 4.8 log shows a native-WGL editor
+  # with an empty 3D viewport / invisible gizmos on ATI RS (HD 4xxx, Catalyst
+  # GL 3.3). Upstream force_angle_on_devices includes "Radeon HD 4" for
+  # exactly this reason — but ANGLE only compiles in when the
+  # godot-angle-static prebuilts are present; our CI never installed them,
+  # so detect.py silently compiled ANGLE out and the editor fell back to
+  # native Catalyst GL.
+  #
+  # The official prebuilts (chromium/8118.1) are built with -msse4.2
+  # (godot-angle-static SConstruct:187) — a local objdump audit shows
+  # SSE3/SSSE3/SSE4.1/SSE4.2 across 30+ objects of libANGLE and the whole
+  # libGLES entry-point layer: linking them would SIGILL the editor on
+  # pre-Nehalem CPUs. So build ANGLE from source at our floor: the only
+  # arch-specific flag there is the same -msse4.2, flipped to plain SSE2
+  # (the implied x86-64 baseline, same as the rest of this build).
+  log "build ANGLE from source at the SSE2 floor (godot-angle-static)"
+  local gas="$WORK/godot-angle-static"
+  if [ ! -d "$gas/.git" ]; then
+    git clone -q --depth 1 https://github.com/godotengine/godot-angle-static.git "$gas" || die "clone godot-angle-static failed"
+  fi
+  (cd "$gas" && git checkout -q . && git log --oneline -1) || die "angle source checkout failed"
+  # the one arch-specific flag in the whole build: -msse4.2 -> plain SSE2
+  sed -i 's/env.Append(CCFLAGS=\["-msse4.2"\])/env.Append(CCFLAGS=["-msse2"])/' "$gas/SConstruct"
+  grep -n '"-msse2"' "$gas/SConstruct" | head -2
+  rm -rf "$gas/bin" && mkdir -p "$gas/bin"
+  # tools resolve from PATH: godot-tools/windows.py builds "x86_64" +
+  # "-w64-mingw32-g++" when mingw_prefix is empty
+  (cd "$gas" && scons platform=windows arch=x86_64 target=release use_mingw=yes -j"$(nproc)" \
+      > "$WORK/build-angle.log" 2>&1) \
+    || { tail -n 60 "$WORK/build-angle.log" >&2; die "ANGLE build failed"; }
+  ls -la "$gas/bin/"
+  # the .a naming Godot's detect.py expects: bin/build_deps/angle contains
+  # libANGLE.windows.x86_64.a etc. (angle_libs base dir, no -gcc suffix so
+  # the first probe hits)
+  local deps="$WORK/src/bin/build_deps"
+  rm -rf "$deps/angle" && mkdir -p "$deps/angle"
+  cp "$gas"/bin/lib*.windows.x86_64.a "$deps/angle/"
+  ls -la "$deps/angle/"
+  df_h
+}
+
 stage_build() {
   local src="$WORK/src"
   cd "$src"
   export BUILD_NAME=nosigill
-  local opts="production=yes debug_symbols=yes separate_debug_symbols=no arch=x86_64 use_mingw=yes d3d12=no"
+  local opts="production=yes debug_symbols=yes separate_debug_symbols=no arch=x86_64 use_mingw=yes d3d12=no angle=yes"
   local nproc
   nproc=$(nproc)
 
-  log "cross-build the editor (release, tools)"
+  log "cross-build the editor (release, tools; ANGLE enabled)"
   scons platform=windows target=editor $opts -j"$nproc" \
     > "$WORK/build-win-editor.log" 2>&1 \
     || { tail -n 60 "$WORK/build-win-editor.log" >&2; die "windows editor build failed"; }
@@ -83,13 +125,18 @@ stage_build() {
     || { tail -n 60 "$WORK/build-win-template.log" >&2; die "windows template build failed"; }
   df_h
 
-  log "PE ISA scan (informational; compare with the official 4.8 baseline)"
+  log "ISA scan the exes against the SSE2 floor (gate)"
   local out="$WORK/out"
   rm -rf "$out" && mkdir -p "$out"
   for b in bin/godot.windows.editor.x86_64.exe bin/godot.windows.template_release.x86_64.exe; do
-    python3 ${REPO_DIR}/tools/scan_pe_isa.py "$b" \
-      | tee "$WORK/isa-scan-pe-$(basename "$b" .exe).txt"
+    python3 -u ${REPO_DIR}/tools/check_isa.py "$b" \
+      --allowlist ${REPO_DIR}/allowlist/allowlist-nosigill-x64.txt \
+      --allow "TZCNT/LZCNT,XGETBV" --max-shown 60 \
+      --json "$WORK/isa-$(basename "$b" .exe).json" \
+      > "$WORK/isa-$(basename "$b" .exe).txt" 2>&1 \
+      || die "ISA floor violations in $b (see .nosigill/isa-*.txt)"
   done
+  tail -6 "$WORK/isa-godot.windows.editor.txt"
 
   log "verify the PE entry point is the normal CRT entry (the SSE4.2 shim is gone)"
   objdump -x bin/godot.windows.editor.x86_64.exe | grep -i "entry point" | tee "$WORK/pe-entry.txt" || true
@@ -101,7 +148,8 @@ stage_build() {
   [ -f bin/godot.windows.editor.x86_64.console.exe ] && \
     objcopy --strip-all bin/godot.windows.editor.x86_64.console.exe "$out/godot.windows.editor.x86_64.console.exe" || true
   objcopy --strip-all bin/godot.windows.template_release.x86_64.exe "$out/godot.windows.template_release.x86_64.exe"
-  cp "$WORK"/isa-scan-pe-*.txt "$WORK"/pe-entry.txt "$out/"
+  cp "$WORK"/isa-*.txt "$WORK"/isa-*.json "$WORK"/pe-entry.txt "$out/" 2>/dev/null || true
+  cp "$WORK"/build-angle.log "$out/" 2>/dev/null || true
   cp ${REPO_DIR}/patches/*.patch "$out/" || true
   ls -la "$out"
   df_h
@@ -110,6 +158,7 @@ stage_build() {
 main() {
   stage_deps
   stage_source
+  stage_angle
   stage_build
 }
 main "$@"
