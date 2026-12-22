@@ -37,4 +37,16 @@ mbedtls_aesni_crypt_ecb
 mbedtls_aesni_setkey_enc
 mbedtls_aesni_inverse_key
 mbedtls_aesni_gcm_mult
-
+# run 9 (first scan with working symbol attribution) — all LTO/IPA-clone
+# variants (.lto_priv.0 / .constprop.0) of the names above now match via the
+# scanner's clone-suffix normalization. These two families are new:
+# the BMI2-compiled C fast loops (same HUF_flags_bmi2/ZSTD_cpuid dispatch
+# as the *_fast_asm_loop entries above them — huf_decompress.c builds the
+# c_loop twice, once plain, once with BMI2_TARGET_ATTRIBUTE) and the
+# mbedtls_aes_* API wrappers with AES-NI inlined from aesni.c — gated by
+# the ctx->aesni flag that setkey only sets when has_support() passes.
+HUF_decompress4X1_usingDTable_internal_fast_c_loop
+HUF_decompress4X2_usingDTable_internal_fast_c_loop
+mbedtls_aes_setkey_enc
+mbedtls_aes_setkey_dec
+mbedtls_aes_crypt_ecb

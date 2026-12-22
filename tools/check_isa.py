@@ -23,6 +23,7 @@ import argparse
 import bisect
 import json
 import multiprocessing
+import re
 import sys
 from collections import defaultdict
 
@@ -77,6 +78,18 @@ FEATURES = {
 
 # Mnemonics that start with 'v' but are NOT VEX-encoded.
 V_EXCEPTIONS = {"verr", "verw"}
+
+# GCC's IPA clones (LTO / -O3) rename symbols with suffixes that stay in the
+# ELF name: HUF_..._bmi2.lto_priv.0, ZSTD_..._bmi2.constprop.0, foo.isra.3.
+# The allowlist carries source-level names, so both sides are normalized
+# by stripping the clone tags before comparison.
+CLONE_RE = re.compile(
+    r"\.(?:lto_priv|constprop|isra|part|univ)\.\d+$"
+    r"|\.cold$")
+
+
+def _base_name(sym):
+    return CLONE_RE.sub("", sym)
 
 GPR64 = ({f"r{n}" for n in range(8, 16)}
          | {"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp"})
@@ -341,7 +354,9 @@ def scan(binary, allow, allowlist, max_shown, jobs_n):
             for sym in list(hits[feat]):
                 rng = by_name.get(sym)
                 group = twins.get(rng, [sym]) if rng else [sym]
-                if any(n in allowlist for n in group):
+                # clone suffixes (foo.lto_priv.0) and ICF twins both resolve
+                # to source-level names for the allowlist lookup
+                if any(_base_name(n) in allowlist for n in group):
                     notes[feat][sym] += hits[feat].pop(sym)
             if not hits[feat]:
                 del hits[feat]  # empty feature buckets must not count as violations
@@ -388,7 +403,7 @@ def main():
             for line in fh:
                 line = line.split("#", 1)[0].strip()
                 if line:
-                    allowlist.add(line.split()[0])
+                    allowlist.add(_base_name(line.split()[0]))
 
     report, code = scan(args.binary, allow, allowlist, args.max_shown, args.jobs)
     if report is None:

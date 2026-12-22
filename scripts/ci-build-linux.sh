@@ -93,7 +93,7 @@ stage_build() {
     timeout 60m python3 -u ${REPO_DIR}/tools/check_isa.py "$b" \
       --allowlist ${REPO_DIR}/allowlist/allowlist-nosigill-x64.txt \
       --allow "TZCNT/LZCNT,XGETBV" \
-      --json "$WORK/isa-$(basename "$b").json" \
+      --max-shown 60 --json "$WORK/isa-$(basename "$b").json" \
       2>&1 | tee "$WORK/check-isa-$(basename "$b").log" \
       || die "ISA floor violations or scan timeout in $b (see .nosigill/check-isa-$(basename "$b").log)"
   done
