@@ -158,38 +158,22 @@ stage_build() {
   for b in bin/godot.windows.editor.x86_64.exe bin/godot.windows.template_release.x86_64.exe; do
     local tag
     tag=$(basename "$b" .exe)
-    # Symbol attribution for the gate: the exe carries full DWARF
-    # (debug_symbols=yes) but no COFF table, and the ld map lists exported
-    # globals only — LTO internalizes the engine, so map-only scanning
-    # attributed every hit to `_tls_end` (run 16). pe_dwarf_symbols.py
-    # walks the DWARF (mingw objdump) for the real function map.
-    local symfile="$WORK/$tag.symbols"
-    # diagnostics first: does the exe carry DWARF sections at all, and
-    # does the mingw objdump even recognize the PEI container? (run 17:
-    # extraction returned "0 functions" in 0.24 s on a 209 MB exe)
-    # No `| head` anywhere: under pipefail a SIGPIPE from a closed pipe
-    # reader killed the whole gate step with exit 141 (run 18).
-    {
-      echo "== objdump version =="
-      x86_64-w64-mingw32-objdump --version 2>&1 | sed -n '1p'
-      echo "== sections =="
-      x86_64-w64-mingw32-objdump -h "$b" 2>&1 | grep -E "debug|Idx|file format" || true
-      echo "== dwarf info head =="
-      x86_64-w64-mingw32-objdump --dwarf=info "$b" 2>&1 | sed -n '1,5p'
-    } > "$WORK/dwarf-diag-$tag.txt" 2>&1
-    python3 ${REPO_DIR}/tools/pe_dwarf_symbols.py "$b" \
-      --objdump x86_64-w64-mingw32-objdump -o "$symfile" \
-      || die "DWARF symbol extraction failed for $b"
-    nsym=$(wc -l < "$symfile")
-    echo "$tag: $nsym DWARF symbols extracted"
-    if [ "$nsym" -lt 1000 ]; then
-      # a 209 MB LTO exe has tens of thousands of functions; near-zero
-      # means the DWARF path is broken — dump the diagnostics and keep
-      # going (the gate still falls back to COFF/map attribution)
-      cat "$WORK/dwarf-diag-$tag.txt"
+    # Symbol attribution for the gate: the NoSIGILL build keeps
+    # debug_symbols=yes only to skip the `-s` strip (0003 patch sets -g0),
+    # so the exe has NO DWARF but MinGW ld still writes the COFF symbol
+    # table — that is the attribution source. (Runs 16-19 blamed the COFF
+    # table's absence; the real bug was in our reader: PointerToSymbolTable
+    # is e_lfanew+12, not +8, and functions are Type 0x20 in the LOW byte.
+    # Fixed and verified against a local mingw-ld build.)
+    # Cheap sanity probe: objdump reads the same table we do. grep -c
+    # consumes all input; no `| head` under pipefail (exit 141, run 18).
+    coff_nsym=$(x86_64-w64-mingw32-objdump -t "$b" 2>/dev/null | grep -c "(" || true)
+    echo "$tag: objdump -t sees $coff_nsym symbol lines"
+    if [ "${coff_nsym:-0}" -lt 1000 ]; then
+      echo "WARNING: suspiciously few COFF symbols — the gate will fall back to map attribution"
+      x86_64-w64-mingw32-objdump -t "$b" 2>&1 | sed -n '1,15p'
     fi
     if python3 -u ${REPO_DIR}/tools/check_isa.py "$b" \
-        --symbols-file "$symfile" \
         --floor "${ISA_FLOOR:-sse2}" \
         --allowlist ${REPO_DIR}/allowlist/allowlist-nosigill-x64.txt \
         --allow "TZCNT/LZCNT,XGETBV" --max-shown 60 \

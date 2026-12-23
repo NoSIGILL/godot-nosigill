@@ -268,12 +268,11 @@ def _load_pe(binary, symbols_file=None):
     """Sections + symbol table of a PE32+ image, in the same shape the
     ELF path produces. Symbol sources, best first:
       1. --symbols-file: 'rva<TAB>name' lines (tools/pe_dwarf_symbols.py
-         over `objdump --dwarf=info` — the only source that sees LTO-
-         internalized engine code in the godot exes; COFF is absent and
-         `ld -Map` lists exported globals only, ~280 CRT entries for a
-         209 MB editor, so every engine hit attributed to `_tls_end` in
-         run 16)
-      2. the COFF symbol table (MinGW/cargo links keep it)
+         output, when a build actually carries DWARF)
+      2. the COFF symbol table (MinGW ld keeps it in every non-stripped
+         link — with the NoSIGILL -g0 build this is the ONLY source that
+         sees LTO-internalized engine code; symbol Value is
+         section-relative, so the real RVA is section.va + value)
       3. <binary>.map (ld -Map output, global symbols)
     """
     import struct
@@ -282,7 +281,14 @@ def _load_pe(binary, symbols_file=None):
     pe = pefile.PE(binary, fast_load=True)
     d = open(binary, "rb").read()
     e_lfanew = struct.unpack_from("<I", d, 0x3C)[0]
-    sym_off, nsyms = struct.unpack_from("<II", d, e_lfanew + 8)
+    # COFF header sits right after the "PE\0\0" signature (e_lfanew+4):
+    # Machine, NumberOfSections, TimeDateStamp, PointerToSymbolTable,
+    # NumberOfSymbols, SizeOfOptionalHeader, Characteristics. The table
+    # pointer is therefore e_lfanew+12, not +8 (run 19 read the timestamp
+    # as the offset and the pointer itself as the symbol count, so the
+    # bounds guard always failed and every exe "had no COFF symbols").
+    sym_off, nsyms = struct.unpack_from("<II", d, e_lfanew + 12)
+    sec_vas = [s.VirtualAddress for s in pe.sections]
 
     raw = []
     if symbols_file:
@@ -293,10 +299,10 @@ def _load_pe(binary, symbols_file=None):
         else:
             sys.stderr.write(f"[isa] {binary}: {len(raw)} symbols from "
                              f"{symbols_file}\n")
-    # A PE IMAGE usually carries no COFF symbol table (PointerToSymbolTable
-    # 0); MinGW/cargo keep one. Guard against truncated/bogus headers:
-    # unpacking past EOF here crashed the r13 helper gate with
-    # struct.error (bogus 1.7 GB offsets read as COFF records).
+    # MinGW ld writes the symbol table before the string table at EOF.
+    # Guard against truncated/bogus headers: unpacking past EOF here
+    # crashed the r13 helper gate with struct.error (bogus 1.7 GB offsets
+    # read as COFF records).
     sym_table_end = sym_off + nsyms * 18
     strtab_off = sym_table_end
     if not raw and sym_off and nsyms and sym_table_end <= len(d) and strtab_off <= len(d):
@@ -323,8 +329,12 @@ def _load_pe(binary, symbols_file=None):
             value, secno, typ, cls, naux = struct.unpack_from("<IhHBB", d, pos + 8)
             if naux < 0 or naux > 20:
                 break
-            if (typ >> 8) == 2 and secno > 0 and name and cls in (2, 3, 107):
-                raw.append((value, 0, name))
+            # A function is Type 0x20 in the LOW byte (derived FUNC);
+            # the high byte carries the return type. secno>0 = defined in
+            # a section; Value is that section-relative — verified against
+            # a local mingw-ld build (hello2.exe: add3 @ .text+0x450).
+            if (typ & 0xFF) == 0x20 and 0 < secno <= len(sec_vas) and name and cls in (2, 3):
+                raw.append((sec_vas[secno - 1] + value, 0, name))
             i += 1 + naux
     if not raw:
         mapfile = binary + ".map"
