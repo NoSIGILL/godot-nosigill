@@ -82,7 +82,7 @@ stage_build() {
     || { tail -n 60 "$WORK/build-linux-template.log" >&2; die "template build failed"; }
   df_h
 
-  log "ISA scan against the SSE2 floor (gate: allowlisted runtime-dispatched kernels only)"
+  log "ISA scan against the ${ISA_FLOOR:-sse2} floor (gate: allowlisted runtime-dispatched kernels only)"
   local out="$WORK/out"
   rm -rf "$out" && mkdir -p "$out"
   # reports go to $WORK/*.log FIRST: the failure artifact upload grabs
@@ -91,6 +91,7 @@ stage_build() {
   # fast (run 7 burned its whole 200-min budget silently).
   for b in bin/godot.linuxbsd.editor.x86_64 bin/godot.linuxbsd.template_release.x86_64; do
     timeout 60m python3 -u ${REPO_DIR}/tools/check_isa.py "$b" \
+      --floor "${ISA_FLOOR:-sse2}" \
       --allowlist ${REPO_DIR}/allowlist/allowlist-nosigill-x64.txt \
       --allow "TZCNT/LZCNT,XGETBV" \
       --max-shown 60 --json "$WORK/isa-$(basename "$b").json" \

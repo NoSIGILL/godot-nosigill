@@ -11,6 +11,17 @@ on:
         description: "release tag to publish (e.g. godot-4.8-stable-nosigill.1); empty = build+verify only"
         required: false
         default: ""
+      isa_floor:
+        description: "compatibility floor the ISA gate enforces: sse2 (max compatibility) / sse3 / ssse3 / sse4.1 / sse4.2. Build flags stay at the x86-64 (SSE2) baseline regardless — this only sets what the published binaries are guaranteed to run on"
+        required: false
+        default: "sse4.1"
+        type: choice
+        options:
+          - sse4.1
+          - sse2
+          - sse3
+          - ssse3
+          - sse4.2
 
 concurrency:
   group: build-${{ github.ref }}
@@ -19,16 +30,17 @@ concurrency:
 env:
   GODOT_REF: ${{ inputs.godot_ref || '4.8-stable' }}
   RELEASE_TAG: ${{ inputs.release_tag || '' }}
+  ISA_FLOOR: ${{ inputs.isa_floor || 'sse4.1' }}
 
 jobs:
   build-linux:
-    name: build (linux-x64, SSE2 floor)
+    name: build (linux-x64, ${{ inputs.isa_floor || 'sse4.1' }} floor)
     runs-on: ubuntu-latest
     timeout-minutes: 200  # a clean run is ~60-90 min; fail fast instead of hanging 6 h
     container: ubuntu:22.04  # same glibc floor as the official 4.8 linux builds (2.34, measured)
     steps:
       - uses: actions/checkout@v4
-      - name: Build godot for linux-x64 (SSE2 floor)
+      - name: Build godot for linux-x64 (${{ env.ISA_FLOOR }} floor)
         env:
           REPO_DIR: ${{ github.workspace }}
         run: bash scripts/ci-build-linux.sh
@@ -56,7 +68,7 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    name: build (windows-x64 cross, SSE2 floor)
+    name: build (windows-x64 cross, ${{ inputs.isa_floor || 'sse4.1' }} floor)
     runs-on: ubuntu-latest
     timeout-minutes: 200
     # 24.04 for the cross toolchain: 22.04's mingw-w64 is GCC 10, below the
@@ -66,7 +78,7 @@ jobs:
     container: ubuntu:24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Cross-build godot for windows-x64 (MinGW, SSE2 floor)
+      - name: Cross-build godot for windows-x64 (MinGW, ${{ env.ISA_FLOOR }} floor)
         env:
           REPO_DIR: ${{ github.workspace }}
         run: bash scripts/ci-build-windows.sh

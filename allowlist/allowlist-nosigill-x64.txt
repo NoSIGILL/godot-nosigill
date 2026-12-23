@@ -76,3 +76,9 @@ ZSTD_decompressSequencesLong_bmi2
 ZSTD_decompressSequences_bmi2
 HUF_decompress4X1_usingDTable_internal_fast
 HUF_decompress4X2_usingDTable_internal_fast
+
+# run 15 — the last zstd DYNAMIC_BMI2 straggler: HUF_readStats_wksp
+# (entropy_common.c) dispatches to HUF_readStats_body_bmi2 only under
+# `flags & HUF_flags_bmi2` (same runtime gate as the families above);
+# surfaced only now because LTO constprop-cloned it (.constprop.0).
+HUF_readStats_body_bmi2

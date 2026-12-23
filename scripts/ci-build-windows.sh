@@ -130,29 +130,36 @@ stage_build() {
   local src="$WORK/src"
   cd "$src"
   export BUILD_NAME=nosigill
-  local opts="production=yes debug_symbols=yes separate_debug_symbols=no arch=x86_64 use_mingw=yes d3d12=no angle=yes"
+  # linkflags: -Wl,-Map emits a linker map — the COFF symbol table normally
+  # survives mingw release links, but the map (read as <bin>.map) is the
+  # gate's symbol fallback if a future strip drops it. One path per target:
+  # scons reuses $opts verbatim, so the map lands next to its own binary.
+  local common="production=yes debug_symbols=yes separate_debug_symbols=no arch=x86_64 use_mingw=yes d3d12=no angle=yes"
   local nproc
   nproc=$(nproc)
 
   log "cross-build the editor (release, tools; ANGLE enabled)"
-  scons platform=windows target=editor $opts -j"$nproc" \
+  scons platform=windows target=editor $common \
+      linkflags="-Wl,-Map,bin/godot.windows.editor.x86_64.exe.map" -j"$nproc" \
     > "$WORK/build-win-editor.log" 2>&1 \
     || { tail -n 60 "$WORK/build-win-editor.log" >&2; die "windows editor build failed"; }
   ls -la bin/
 
   log "cross-build the release export template"
-  scons platform=windows target=template_release $opts -j"$nproc" \
+  scons platform=windows target=template_release $common \
+      linkflags="-Wl,-Map,bin/godot.windows.template_release.x86_64.exe.map" -j"$nproc" \
     > "$WORK/build-win-template.log" 2>&1 \
     || { tail -n 60 "$WORK/build-win-template.log" >&2; die "windows template build failed"; }
   df_h
 
-  log "ISA scan the exes against the SSE2 floor (gate)"
+  log "ISA scan the exes against the ${ISA_FLOOR:-sse2} floor (gate)"
   local out="$WORK/out"
   rm -rf "$out" && mkdir -p "$out"
   for b in bin/godot.windows.editor.x86_64.exe bin/godot.windows.template_release.x86_64.exe; do
     local tag
     tag=$(basename "$b" .exe)
     if python3 -u ${REPO_DIR}/tools/check_isa.py "$b" \
+        --floor "${ISA_FLOOR:-sse2}" \
         --allowlist ${REPO_DIR}/allowlist/allowlist-nosigill-x64.txt \
         --allow "TZCNT/LZCNT,XGETBV" --max-shown 60 \
         --json "$WORK/isa-$tag.json" \
