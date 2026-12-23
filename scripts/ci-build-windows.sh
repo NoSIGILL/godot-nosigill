@@ -167,13 +167,15 @@ stage_build() {
     # diagnostics first: does the exe carry DWARF sections at all, and
     # does the mingw objdump even recognize the PEI container? (run 17:
     # extraction returned "0 functions" in 0.24 s on a 209 MB exe)
+    # No `| head` anywhere: under pipefail a SIGPIPE from a closed pipe
+    # reader killed the whole gate step with exit 141 (run 18).
     {
       echo "== objdump version =="
-      x86_64-w64-mingw32-objdump --version | head -1
+      x86_64-w64-mingw32-objdump --version 2>&1 | sed -n '1p'
       echo "== sections =="
-      x86_64-w64-mingw32-objdump -h "$b" | grep -E "debug|Idx|file format" || true
+      x86_64-w64-mingw32-objdump -h "$b" 2>&1 | grep -E "debug|Idx|file format" || true
       echo "== dwarf info head =="
-      x86_64-w64-mingw32-objdump --dwarf=info "$b" 2>&1 | head -5
+      x86_64-w64-mingw32-objdump --dwarf=info "$b" 2>&1 | sed -n '1,5p'
     } > "$WORK/dwarf-diag-$tag.txt" 2>&1
     python3 ${REPO_DIR}/tools/pe_dwarf_symbols.py "$b" \
       --objdump x86_64-w64-mingw32-objdump -o "$symfile" \
