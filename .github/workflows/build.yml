@@ -49,6 +49,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-logs-linux
+          # include-hidden-files: .nosigill/ is a dot-dir (hidden); without
+          # this flag the reports were silently skipped
+          include-hidden-files: true
           path: .nosigill/*.log
           if-no-files-found: ignore
       - name: Upload unstripped binaries on failure
@@ -58,6 +61,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: unstripped-linux-binaries
+          include-hidden-files: true
           path: .nosigill/src/bin/
           if-no-files-found: ignore
       - name: Stage linux artifact
@@ -87,6 +91,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-logs-windows
+          # include-hidden-files: .nosigill/ is a dot-dir (hidden)
+          include-hidden-files: true
           path: .nosigill/*.log
           if-no-files-found: ignore
       - name: Stage windows artifact
