@@ -130,6 +130,7 @@ def _base_name(sym):
 # (memchr, simdutf8, aho-corasick's Teddy) and exact mangled names carry
 # compiler hashes that change between builds.
 SUBSTRINGS = frozenset()
+SYMBOLS_FILE = None   # optional 'rva<TAB>name' file: PE symbol source
 
 
 def _allowed(name, allowlist):
@@ -245,10 +246,36 @@ def _load_map_symbols(mapfile, image_base):
     return syms
 
 
-def _load_pe(binary):
-    """Sections + COFF symbol table of a PE32+ image, in the same shape the
-    ELF path produces. Works for MinGW-built exes/dlls whose symbol table
-    cargo leaves in the file (COFF entries: value = image RVA)."""
+def _load_symbols_file(path):
+    """Function RVAs from a 'rva<TAB>name' file — the output of
+    tools/pe_dwarf_symbols.py (objdump --dwarf=info)."""
+    syms = []
+    with open(path, errors="replace") as fh:
+        for line in fh:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) != 2:
+                continue
+            try:
+                addr = int(parts[0], 16)
+            except ValueError:
+                continue
+            if 0x1000 <= addr < 0x80000000:
+                syms.append((addr, 0, parts[1]))
+    return syms
+
+
+def _load_pe(binary, symbols_file=None):
+    """Sections + symbol table of a PE32+ image, in the same shape the
+    ELF path produces. Symbol sources, best first:
+      1. --symbols-file: 'rva<TAB>name' lines (tools/pe_dwarf_symbols.py
+         over `objdump --dwarf=info` — the only source that sees LTO-
+         internalized engine code in the godot exes; COFF is absent and
+         `ld -Map` lists exported globals only, ~280 CRT entries for a
+         209 MB editor, so every engine hit attributed to `_tls_end` in
+         run 16)
+      2. the COFF symbol table (MinGW/cargo links keep it)
+      3. <binary>.map (ld -Map output, global symbols)
+    """
     import struct
 
     import pefile  # pip install pefile
@@ -258,13 +285,21 @@ def _load_pe(binary):
     sym_off, nsyms = struct.unpack_from("<II", d, e_lfanew + 8)
 
     raw = []
+    if symbols_file:
+        raw = _load_symbols_file(symbols_file)
+        if not raw:
+            sys.stderr.write(f"[isa] {symbols_file}: no symbols, "
+                             f"falling back to COFF/map\n")
+        else:
+            sys.stderr.write(f"[isa] {binary}: {len(raw)} symbols from "
+                             f"{symbols_file}\n")
     # A PE IMAGE usually carries no COFF symbol table (PointerToSymbolTable
     # 0); MinGW/cargo keep one. Guard against truncated/bogus headers:
     # unpacking past EOF here crashed the r13 helper gate with
     # struct.error (bogus 1.7 GB offsets read as COFF records).
     sym_table_end = sym_off + nsyms * 18
     strtab_off = sym_table_end
-    if sym_off and nsyms and sym_table_end <= len(d) and strtab_off <= len(d):
+    if not raw and sym_off and nsyms and sym_table_end <= len(d) and strtab_off <= len(d):
         strtab = d[strtab_off:]
 
         def coff_name(pos):
@@ -301,7 +336,7 @@ def _load_pe(binary):
             sys.stderr.write(f"[isa] {binary}: {len(raw)} map symbols loaded "
                              f"(base {pe.OPTIONAL_HEADER.ImageBase:#x})\n")
     syms, starts = _build_table(raw)
-    sys.stderr.write(f"[isa] {binary}: {len(syms)} COFF/map symbols loaded\n")
+    sys.stderr.write(f"[isa] {binary}: {len(syms)} COFF/map/dwarf symbols loaded\n")
     sys.stderr.flush()
 
     for sec in pe.sections:
@@ -457,7 +492,7 @@ def scan(binary, allow, allowlist, max_shown, jobs_n):
     with open(binary, "rb") as fh:
         magic = fh.read(2)
     if magic == b"MZ":
-        if not _load_pe(binary):
+        if not _load_pe(binary, SYMBOLS_FILE):
             return None, 2
     else:
         # imported here, not at module top: PE-only hosts (mingw cross
@@ -576,9 +611,15 @@ def main():
                          "their findings are reported as notes, not violations")
     ap.add_argument("--max-shown", type=int, default=40)
     ap.add_argument("--json", help="write the full report to this file")
+    ap.add_argument("--symbols-file",
+                    help="'rva<TAB>name' lines (pe_dwarf_symbols.py) used as "
+                         "the PE symbol source, taking precedence over the "
+                         "COFF table and <binary>.map")
     ap.add_argument("--jobs", type=int, default=0,
                     help="worker processes (default: all cores)")
     args = ap.parse_args()
+    global SYMBOLS_FILE
+    SYMBOLS_FILE = args.symbols_file
     allow = {f.strip() for f in args.allow.split(",") if f.strip()}
     allowlist, subs = set(), set()
     if args.allowlist:

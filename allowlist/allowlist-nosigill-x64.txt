@@ -82,3 +82,16 @@ HUF_decompress4X2_usingDTable_internal_fast
 # `flags & HUF_flags_bmi2` (same runtime gate as the families above);
 # surfaced only now because LTO constprop-cloned it (.constprop.0).
 HUF_readStats_body_bmi2
+
+# run 16 (template_release, linux) — the mbedtls cipher-info wrappers:
+# cipher_wrap.c's aes_crypt_{ecb,cbc,ofb}_wrap are one-line shims over
+# mbedtls_aes_crypt_{ecb,cbc,ofb}, which dispatch to the AESNI path only
+# after `mbedtls_aesni_has_support(MBEDTLS_AESNI_AES)` (aes.c:1088 and
+# friends — the same CPUID gate as the aesni entries above); without
+# AES-NI the portable tables implementation runs. gcm_mult switches on
+# ctx->acceleration, set to ACC_AESNI only when has_support(CL MUL)
+# passes (gcm.c gcm_set_acceleration); the table paths are plain C.
+aes_crypt_ecb_wrap
+aes_crypt_cbc_wrap
+aes_crypt_ofb_wrap
+gcm_mult

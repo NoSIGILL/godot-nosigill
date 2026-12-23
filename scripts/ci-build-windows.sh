@@ -158,7 +158,17 @@ stage_build() {
   for b in bin/godot.windows.editor.x86_64.exe bin/godot.windows.template_release.x86_64.exe; do
     local tag
     tag=$(basename "$b" .exe)
+    # Symbol attribution for the gate: the exe carries full DWARF
+    # (debug_symbols=yes) but no COFF table, and the ld map lists exported
+    # globals only — LTO internalizes the engine, so map-only scanning
+    # attributed every hit to `_tls_end` (run 16). pe_dwarf_symbols.py
+    # walks the DWARF (mingw objdump) for the real function map.
+    local symfile="$WORK/$tag.symbols"
+    python3 ${REPO_DIR}/tools/pe_dwarf_symbols.py "$b" \
+      --objdump x86_64-w64-mingw32-objdump -o "$symfile" \
+      || die "DWARF symbol extraction failed for $b"
     if python3 -u ${REPO_DIR}/tools/check_isa.py "$b" \
+        --symbols-file "$symfile" \
         --floor "${ISA_FLOOR:-sse2}" \
         --allowlist ${REPO_DIR}/allowlist/allowlist-nosigill-x64.txt \
         --allow "TZCNT/LZCNT,XGETBV" --max-shown 60 \
