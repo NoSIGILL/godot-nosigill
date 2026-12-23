@@ -164,9 +164,28 @@ stage_build() {
     # attributed every hit to `_tls_end` (run 16). pe_dwarf_symbols.py
     # walks the DWARF (mingw objdump) for the real function map.
     local symfile="$WORK/$tag.symbols"
+    # diagnostics first: does the exe carry DWARF sections at all, and
+    # does the mingw objdump even recognize the PEI container? (run 17:
+    # extraction returned "0 functions" in 0.24 s on a 209 MB exe)
+    {
+      echo "== objdump version =="
+      x86_64-w64-mingw32-objdump --version | head -1
+      echo "== sections =="
+      x86_64-w64-mingw32-objdump -h "$b" | grep -E "debug|Idx|file format" || true
+      echo "== dwarf info head =="
+      x86_64-w64-mingw32-objdump --dwarf=info "$b" 2>&1 | head -5
+    } > "$WORK/dwarf-diag-$tag.txt" 2>&1
     python3 ${REPO_DIR}/tools/pe_dwarf_symbols.py "$b" \
       --objdump x86_64-w64-mingw32-objdump -o "$symfile" \
       || die "DWARF symbol extraction failed for $b"
+    nsym=$(wc -l < "$symfile")
+    echo "$tag: $nsym DWARF symbols extracted"
+    if [ "$nsym" -lt 1000 ]; then
+      # a 209 MB LTO exe has tens of thousands of functions; near-zero
+      # means the DWARF path is broken — dump the diagnostics and keep
+      # going (the gate still falls back to COFF/map attribution)
+      cat "$WORK/dwarf-diag-$tag.txt"
+    fi
     if python3 -u ${REPO_DIR}/tools/check_isa.py "$b" \
         --symbols-file "$symfile" \
         --floor "${ISA_FLOOR:-sse2}" \

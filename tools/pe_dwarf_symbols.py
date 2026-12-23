@@ -153,22 +153,55 @@ def parse(stdout, out):
     return n
 
 
+def _spawn(objdump, binary):
+    """objdump with stderr captured (for the diagnostics path) and the
+    pipe set up the parser expects."""
+    return subprocess.Popen(
+        [objdump, "--dwarf=info", binary],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        errors="replace", bufsize=1 << 20)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("binary")
     ap.add_argument("--objdump", default="objdump",
                     help="objdump binary (use x86_64-w64-mingw32-objdump "
-                         "for PEs on a linux host)")
+                         "for PEs on a linux host). If it yields nothing, "
+                         "the plain host objdump is tried too — its BFD "
+                         "builds recognize pei-x86-64 even when the "
+                         "mingw-prefixed one does not")
     ap.add_argument("-o", "--output", default="-")
     args = ap.parse_args()
 
-    proc = subprocess.Popen(
-        [args.objdump, "--dwarf=info", args.binary],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-        errors="replace", bufsize=1 << 20)
+    candidates = [args.objdump]
+    if args.objdump != "objdump":
+        candidates.append("objdump")
+
     out = sys.stdout if args.output == "-" else open(args.output, "w")
-    n = parse(proc.stdout, out)
-    proc.wait()
+    n = 0
+    last_err = ""
+    for cand in candidates:
+        try:
+            proc = _spawn(cand, args.binary)
+        except FileNotFoundError:
+            sys.stderr.write(f"[dwarf-symbols] {cand}: not found\n")
+            continue
+        n = parse(proc.stdout, out)
+        _, err = proc.communicate()
+        if n > 0:
+            if err.strip():
+                sys.stderr.write(f"[dwarf-symbols] objdump stderr: "
+                                 f"{err[:500]}\n")
+            break
+        # nothing parsed: dump why this candidate failed before trying the
+        # next one (run 17: "0 functions" in 0.24 s with no explanation)
+        last_err = err
+        sys.stderr.write(f"[dwarf-symbols] {cand}: no functions "
+                         f"(exit {proc.returncode})\n")
+        if err.strip():
+            sys.stderr.write(f"[dwarf-symbols] {cand} stderr: "
+                             f"{err[:1000]}\n")
     if out is not sys.stdout:
         out.close()
     print(f"[dwarf-symbols] {n} functions", file=sys.stderr)
