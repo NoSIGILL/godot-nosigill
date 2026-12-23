@@ -50,3 +50,29 @@ HUF_decompress4X2_usingDTable_internal_fast_c_loop
 mbedtls_aes_setkey_enc
 mbedtls_aes_setkey_dec
 mbedtls_aes_crypt_ecb
+
+# run 14 — the compression side of the same zstd DYNAMIC_BMI2 machinery
+# and the two _fast dispatcher entry points, previously hidden behind the
+# max-shown cut. All are #if DYNAMIC_BMI2 + BMI2_TARGET_ATTRIBUTE
+# (compiled separately from the plain-C twin) and are only reached through
+# their internal dispatchers, which check flags & HUF_flags_bmi2 /
+# ZSTD_flags_bmi2 — set solely from the ZSTD_cpuid runtime check. On a
+# CPU without BMI2 the plain-C path runs. Sources: huf_compress.c
+# (HUF_compress1X/4X_usingCTable_internal: `if (flags & HUF_flags_bmi2)
+# return _bmi2(...)`), fse_compress.c, zstd_compress_sequences.c
+# (ZSTD_encodeSequences_bmi2), fse_decompress.c (FSE_decompress_wksp_body),
+# entropy_common.c (FSE_readNCount_body), zstd_compress_sequences.c +
+# zstd_decompress_block.c (ZSTD_buildFSETable_body), huf_decompress.c
+# (the _fast entry point: early `return fallbackFn` unless
+# flags & HUF_flags_bmi2, where fallbackFn would be _default).
+HUF_compress1X_usingCTable_internal_bmi2
+HUF_compress4X_usingCTable_internal_bmi2
+FSE_decompress_wksp_body_bmi2
+FSE_readNCount_body_bmi2
+ZSTD_buildFSETable_body_bmi2
+ZSTD_encodeSequences_bmi2
+ZSTD_decompressSequencesSplitLitBuffer_bmi2
+ZSTD_decompressSequencesLong_bmi2
+ZSTD_decompressSequences_bmi2
+HUF_decompress4X1_usingDTable_internal_fast
+HUF_decompress4X2_usingDTable_internal_fast

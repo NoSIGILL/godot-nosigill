@@ -150,14 +150,20 @@ stage_build() {
   local out="$WORK/out"
   rm -rf "$out" && mkdir -p "$out"
   for b in bin/godot.windows.editor.x86_64.exe bin/godot.windows.template_release.x86_64.exe; do
-    python3 -u ${REPO_DIR}/tools/check_isa.py "$b" \
-      --allowlist ${REPO_DIR}/allowlist/allowlist-nosigill-x64.txt \
-      --allow "TZCNT/LZCNT,XGETBV" --max-shown 60 \
-      --json "$WORK/isa-$(basename "$b" .exe).json" \
-      > "$WORK/isa-$(basename "$b" .exe).txt" 2>&1 \
-      || die "ISA floor violations in $b (see .nosigill/isa-*.txt)"
+    local tag
+    tag=$(basename "$b" .exe)
+    if python3 -u ${REPO_DIR}/tools/check_isa.py "$b" \
+        --allowlist ${REPO_DIR}/allowlist/allowlist-nosigill-x64.txt \
+        --allow "TZCNT/LZCNT,XGETBV" --max-shown 60 \
+        --json "$WORK/isa-$tag.json" \
+        > "$WORK/isa-$tag.txt" 2>&1; then
+      tail -6 "$WORK/isa-$tag.txt"
+    else
+      # the whole report: the violations section sits above the last lines
+      cat "$WORK/isa-$tag.txt"
+      die "ISA floor violations in $b"
+    fi
   done
-  tail -6 "$WORK/isa-godot.windows.editor.txt"
 
   log "verify the PE entry point is the normal CRT entry (the SSE4.2 shim is gone)"
   objdump -x bin/godot.windows.editor.x86_64.exe | grep -i "entry point" | tee "$WORK/pe-entry.txt" || true
