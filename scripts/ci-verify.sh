@@ -102,7 +102,12 @@ package() {
   # reports + patch + checksums
   cp "$LINUX_DIR"/check-isa-*.log "$LINUX_DIR"/isa-*.json "$out/" 2>/dev/null || true
   cp "$LINUX_DIR"/glibc-floor.txt "$out/" 2>/dev/null || true
-  cp "$WIN_DIR"/isa-scan-pe-*.txt "$WIN_DIR"/pe-entry.txt "$out/" 2>/dev/null || true
+  # windows ISA reports are named isa-godot.windows.* (the old
+  # isa-scan-pe-* glob never matched anything); pe-entry.txt is only
+  # written on a failed entry-point check — an empty one means "passed",
+  # don't stage it (it would upload as a 0-byte asset + orphan checksum)
+  cp "$WIN_DIR"/isa-godot.windows.*.txt "$WIN_DIR"/isa-godot.windows.*.json "$out/" 2>/dev/null || true
+  [ -s "$WIN_DIR/pe-entry.txt" ] && cp "$WIN_DIR/pe-entry.txt" "$out/" || true
   cp "$LINUX_DIR"/*.patch "$out/" 2>/dev/null \
     || cp "$WIN_DIR"/*.patch "$out/" 2>/dev/null || true
   ( cd "$out" && for f in *; do
