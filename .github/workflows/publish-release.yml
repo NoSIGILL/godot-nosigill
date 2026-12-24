@@ -1,0 +1,58 @@
+name: publish-release
+# Re-publish a release from an already-built run's artifacts, without
+# rebuilding (a full godot build is ~107 min). Used when the build jobs
+# and verify-windows went green but the verify job failed (e.g. the t64
+# apt rename, or a broken publish step), or to refresh release notes.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "actions run id to take the build artifacts from (e.g. 51377997284)"
+        required: true
+      godot_ref:
+        description: "godotengine/godot ref the artifacts were built from (e.g. 4.8-stable)"
+        required: true
+        default: "4.8-stable"
+      release_tag:
+        description: "release tag to publish (e.g. godot-4.8-stable-nosigill.1); empty = repackage only"
+        required: false
+        default: "godot-4.8-stable-nosigill.1"
+
+jobs:
+  publish:
+    name: publish (from run artifacts)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # publish the release + assets with the default token
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: godot-nosigill-linux
+          path: artifact-linux
+          repository: NoSIGILL/godot-nosigill
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: godot-nosigill-windows
+          path: artifact-windows
+          repository: NoSIGILL/godot-nosigill
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify, package, publish
+        env:
+          REPO_DIR: ${{ github.workspace }}
+          LINUX_DIR: ${{ github.workspace }}/artifact-linux
+          WIN_DIR: ${{ github.workspace }}/artifact-windows
+          GODOT_REF: ${{ inputs.godot_ref }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          GODOT_RELEASE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/ci-verify.sh
+      - name: Stage packaged release
+        uses: actions/upload-artifact@v4
+        with:
+          name: godot-nosigill-release
+          path: .nosigill/release/
