@@ -6,7 +6,8 @@
 # Re-runs the linux smoke against the staged binaries, packages the zips +
 # the export-template .tpz (a ZIP with templates/… + version.txt, exactly
 # what the editor's template manager unzips and version-checks), and
-# publishes the GitHub release when RELEASE_TAG is set.
+# publishes the GitHub release when RELEASE_TAG is set. Idempotent: an
+# existing release is edited and every asset re-uploaded with --clobber.
 set -euo pipefail
 
 GODOT_REF="${GODOT_REF:-4.8-stable}"
@@ -24,11 +25,19 @@ stage_libraries() {
   log "install runtime libraries for the linux editor"
   export DEBIAN_FRONTEND=noninteractive
   sudo apt-get update -qq >/dev/null
-  sudo apt-get install -y -qq --no-install-recommends \
-    libx11-6 libxcursor1 libxinerama1 libxrandr2 libxi6 libxext6 \
-    libwayland-client0 libxkbcommon0 libdbus-1-3 libasound2 \
-    libpulse0 libudev1 libfontconfig1 >/dev/null \
-    || die "runtime libraries install failed"
+  # ubuntu 24.04+ renamed several runtime libs in the t64 time_t
+  # transition (libasound2 → libasound2t64): try the plain name first,
+  # then its t64 twin
+  local pkgs=( libx11-6 libxcursor1 libxinerama1 libxrandr2 libxi6 libxext6
+               libwayland-client0 libxkbcommon0 libdbus-1-3
+               libpulse0 libudev1 libfontconfig1 )
+  if ! sudo apt-get install -y -qq --no-install-recommends \
+       "${pkgs[@]}" libasound2 >/dev/null 2>&1; then
+    log "libasound2 has no installation candidate — retrying as libasound2t64"
+    sudo apt-get install -y -qq --no-install-recommends \
+      "${pkgs[@]}" libasound2t64 >/dev/null \
+      || die "runtime libraries install failed"
+  fi
 }
 
 run_smoke() {
@@ -85,7 +94,9 @@ package() {
     cp "$WIN_DIR/godot.windows.template_release.x86_64.exe" "$WORK/tpz/templates/"
   fi
   printf '%s\n' "$v" > "$WORK/tpz/templates/version.txt"
-  ( cd "$WORK/tpz" && zip -q -r -X "$OLDPWD/$tpz" templates )
+  # $tpz is absolute — no "$OLDPWD/" prefix (that concatenated two absolute
+  # paths and wrote the zip nowhere)
+  ( cd "$WORK/tpz" && zip -q -r -X "$tpz" templates )
   unzip -l "$tpz" | head -8
 
   # reports + patch + checksums
@@ -105,7 +116,6 @@ publish_release() {
   [ -n "$RELEASE_TAG" ] || { log "RELEASE_TAG empty — packaging only, no release publish"; return; }
   log "publish release $RELEASE_TAG"
   local out="$WORK/release"
-  local notes="$WORK/tpz"  # reuse as temp dir
   cat > "$WORK/notes.md" <<EOF
 Godot Engine $GODOT_REF с уровнем инструкций x86-64 (SSE2) — работает на CPU без SSE4.2 (официальные сборки с 4.5 требуют SSE4.2 и закрываются при старте). Включает фикс запуска Compatibility-рендерера (OpenGL 3.3) на старых драйверах ATI/AMD (Radeon HD 3000/4000).
 
@@ -133,30 +143,23 @@ Godot Engine $GODOT_REF с уровнем инструкций x86-64 (SSE2) —
 
 Часть проекта [NoSIGILL](https://github.com/NoSIGILL) — борьбы с искусственным устареванием процессоров и других комплектующих ПК.
 EOF
-  python3 - "$out" <<'PYEOF'
-import glob, json, os, sys
-import urllib.request
-out = sys.argv[1]
-tag = os.environ["RELEASE_TAG"]
-token = os.environ["GODOT_RELEASE_TOKEN"]
-repo = os.environ["GITHUB_REPOSITORY"]
-body = open(os.path.join(os.path.dirname(out), "notes.md")).read()
-api = f"https://api.github.com/repos/{repo}/releases"
-data = json.dumps({"tag_name": tag, "name": tag, "body": body, "draft": False}).encode()
-req = urllib.request.Request(api, data=data, method="POST",
-    headers={"Authorization": f"token {token}", "Accept": "application/vnd.github+json"})
-rel = json.load(urllib.request.urlopen(req))
-for f in sorted(glob.glob(os.path.join(out, "*"))):
-    if f.endswith(".sha256"):
-        continue
-    url = f"https://uploads.github.com/repos/{repo}/releases/{rel['id']}/assets?name={os.path.basename(f)}"
-    req = urllib.request.Request(url, data=open(f, "rb").read(), method="POST",
-        headers={"Authorization": f"token {token}",
-                 "Content-Type": "application/octet-stream"})
-    urllib.request.urlopen(req)
-    print("uploaded", os.path.basename(f))
-print("release", tag, "published")
-PYEOF
+  export GH_TOKEN="${GODOT_RELEASE_TOKEN:-${GITHUB_TOKEN:-}}"
+  gh release create "$RELEASE_TAG" \
+      --repo "$GITHUB_REPOSITORY" --target main \
+      --title "$RELEASE_TAG" --notes-file "$WORK/notes.md" 2>/dev/null \
+    || gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+      --title "$RELEASE_TAG" --notes-file "$WORK/notes.md"
+  # upload assets one by one: gh dies with "HTTP 400: Bad Content-Length"
+  # on zero-byte files, and a partial glob upload is hard to reason about
+  local f
+  for f in "$out"/*; do
+    [ -f "$f" ] || continue
+    [ -s "$f" ] || { log "skip empty $(basename "$f")"; continue; }
+    gh release upload "$RELEASE_TAG" "$f" --repo "$GITHUB_REPOSITORY" --clobber
+    echo "  uploaded $(basename "$f")"
+  done
+  gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+    --jq '.assets[].name'
 }
 
 main() {
